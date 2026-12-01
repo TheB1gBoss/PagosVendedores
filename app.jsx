@@ -336,6 +336,14 @@ function App() {
     const pn = (partnerOf(partnerId) || {}).name || "socio";
     if (changed) logEvent(willSettle ? "settle" : "reopen", `${pn} · ${willSettle ? "saldó" : "reabrió"} "${changed.desc}" ${fmt(changed.amount)}`);
   }
+  // Quita el "saldado" de un movimiento en el mes activo (vuelve a sumar).
+  function unsettle(partnerId, id) {
+    const it = partnerLedger(period, partnerId).items.find((i) => i.id === id);
+    if (!it || !it.settled) return;
+    updateItems(partnerId, (items) => items.map((i) => i.id === id ? { ...i, settled: false, settledAt: null } : i));
+    const pn = (partnerOf(partnerId) || {}).name || "socio";
+    logEvent("reopen", `${pn} · quitó saldado "${it.desc}" ${fmt(it.amount)}`);
+  }
   function startEdit(it) { setEditId(it.id); setEditDesc(it.desc); setEditAmt(String(Math.abs(it.amount))); }
   function saveEdit(partnerId, it) {
     const mag = parseAmt(editAmt);
@@ -524,7 +532,8 @@ function App() {
           onMove={() => setShowMove(true)} />
 
         {view.screen === "overview" ? (
-          <Overview company={company} partners={partners} period={period}
+          <Overview company={company} partners={partners} period={period} periods={periods}
+                    activeMonth={activeMonth} editable={editable} onUnsettle={unsettle} onSelectMonth={setSelectedMonth}
                     onOpen={openDetail} onAddPartner={addPartner} onRemovePartner={removePartner} />
         ) : (
           <PartnerDetail
@@ -612,9 +621,17 @@ function PeriodBar({ months, activeMonth, openMonth, closed, onSelect, onClose, 
 }
 
 /* ----------------------------- Overview --------------------------- */
-function Overview({ company, partners, period, onOpen, onAddPartner, onRemovePartner }) {
+function Overview({ company, partners, period, periods, activeMonth, editable, onUnsettle, onSelectMonth, onOpen, onAddPartner, onRemovePartner }) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
+  const [showSettled, setShowSettled] = useState(false);
+
+  // Movimientos marcados como saldados (ya no suman en el total).
+  const settled = [];
+  partners.forEach((p) => partnerLedger(period, p.id).items.forEach((i) => { if (i.settled) settled.push({ ...i, partnerId: p.id, partnerName: p.name }); }));
+  const otherMonths = Object.keys(periods || {}).filter((k) => k !== activeMonth).sort().reverse()
+    .map((k) => ({ key: k, n: partners.reduce((s, p) => s + partnerLedger(periods[k], p.id).items.filter((i) => i.settled).length, 0) }))
+    .filter((m) => m.n > 0);
 
   const rows = partners.map((p) => ({ ...p, net: partnerNet(period, p.id) }));
   const totalDebenAEmpresa = rows.filter((r) => r.net > 0).reduce((s, r) => s + r.net, 0);
@@ -634,6 +651,50 @@ function Overview({ company, partners, period, onOpen, onAddPartner, onRemovePar
           <div className="total-val num down">{fmt(totalEmpresaDebe)}</div>
         </div>
       </div>
+
+      {(settled.length > 0 || otherMonths.length > 0) && (
+        <div className="settled-alert">
+          {settled.length > 0 && (
+            <React.Fragment>
+              <button className="settled-alert-head" onClick={() => setShowSettled((v) => !v)}>
+                <span className="settled-dot" />
+                <span className="settled-alert-text">
+                  Hay <strong>{settled.length} {settled.length === 1 ? "movimiento saldado" : "movimientos saldados"}</strong> en este mes (no suman en el total)
+                </span>
+                <span className="settled-toggle">{showSettled ? "Ocultar" : "Ver"}</span>
+              </button>
+              {showSettled && (
+                <div className="settled-list">
+                  {settled.map((i) => (
+                    <div className="settled-item" key={i.partnerId + i.id}>
+                      <div className="settled-main">
+                        <div className="settled-desc">{i.partnerName} · {i.desc}</div>
+                        <div className="settled-meta num">{fmt(i.amount)}{i.settledAt ? ` · saldado ${fmtDate(i.settledAt)}` : ""}</div>
+                      </div>
+                      {editable && (
+                        <button className="util-btn settled-undo" title="Quitar saldado (vuelve a sumar)"
+                                onClick={() => onUnsettle(i.partnerId, i.id)}><IconUndo /> Quitar saldado</button>
+                      )}
+                    </div>
+                  ))}
+                  {!editable && <div className="settled-note">Este mes está cerrado. Usa "Reabrir mes" para poder quitar el saldado.</div>}
+                </div>
+              )}
+            </React.Fragment>
+          )}
+          {otherMonths.length > 0 && (
+            <div className="settled-others">
+              {settled.length > 0 ? "También hay" : "Hay movimientos saldados en"}{settled.length > 0 ? " saldados en" : ""}:{" "}
+              {otherMonths.map((m, idx) => (
+                <React.Fragment key={m.key}>
+                  {idx > 0 && ", "}
+                  <button className="settled-link" onClick={() => onSelectMonth(m.key)}>{monthLabel(m.key)} ({m.n})</button>
+                </React.Fragment>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="ov-head">
         <span className="ov-title">Socios</span>
