@@ -1,5 +1,5 @@
 // app.jsx — Pagos Vendedores · Empresa ↔ Socios (cierre mensual con arrastre)
-const { useState, useRef, useEffect } = React;
+const { useState, useRef, useEffect, useMemo } = React;
 
 /* ----------------------------- Icons ----------------------------- */
 function Diamond({ size = 30, stroke = 1.5 }) {
@@ -54,6 +54,9 @@ function relTime(ts) {
 const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 const pad2 = (n) => String(n).padStart(2, "0");
 const curMonthKey = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
+const prevMonth = (key) => { const [y, m] = key.split("-").map(Number); const d = new Date(y, m - 2, 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
+const dayKey = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+function dayLabel(dk) { const [y, m, d] = dk.split("-").map(Number); return `${d} de ${MESES[m - 1]} ${y}`; }
 const nextMonth = (key) => { const [y, m] = key.split("-").map(Number); const d = new Date(y, m, 1); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
 function monthLabel(key) {
   const [y, m] = key.split("-").map(Number);
@@ -229,6 +232,7 @@ function App() {
   const [view, setView] = useState({ screen: "overview", partnerId: null });
   const [showHistory, setShowHistory] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
+  const [showMove, setShowMove] = useState(false);
 
   // formulario de movimiento (en detalle)
   const [desc, setDesc] = useState("");
@@ -409,6 +413,49 @@ function App() {
     logEvent("close", `Volvió a cerrar ${monthLabel(mk)}`);
   }
 
+  // Mueve los movimientos de ciertos días (según su fecha de registro) desde un
+  // mes a otro. Útil si se anotaron en el mes equivocado. Si el mes destino no
+  // existe se crea (cerrado si es anterior al mes abierto). Luego recalcula el
+  // arrastre de saldos en cascada.
+  function moveItemsByDay(fromMk, toMk, dayKeys) {
+    if (!periods[fromMk] || fromMk === toMk || !dayKeys.length) return 0;
+    const days = new Set(dayKeys);
+    let count = 0;
+    Object.values(periods[fromMk].ledgers || {}).forEach((pl) => {
+      (pl && Array.isArray(pl.items) ? pl.items : []).forEach((i) => { if (i.createdAt && days.has(dayKey(i.createdAt))) count++; });
+    });
+    if (!count) return 0;
+    setPeriods((prev) => {
+      const src = prev[fromMk]; if (!src) return prev;
+      const firstMk = Object.keys(prev).sort()[0];
+      let dst = prev[toMk];
+      if (!dst) {
+        const ledgers = {};
+        // Si el destino pasa a ser el primer mes, hereda el saldo inicial (ancla) del antiguo primer mes.
+        if (toMk < firstMk) partners.forEach((p) => { ledgers[p.id] = { opening: partnerLedger(prev[firstMk], p.id).opening, items: [] }; });
+        dst = { closed: toMk < openMonth, closedAt: toMk < openMonth ? Date.now() : null, ledgers };
+      }
+      const srcL = { ...src.ledgers }, dstL = { ...dst.ledgers };
+      Object.keys(srcL).forEach((pid) => {
+        const pl = partnerLedger(src, pid);
+        const moved = pl.items.filter((i) => i.createdAt && days.has(dayKey(i.createdAt)));
+        if (!moved.length) return;
+        srcL[pid] = { opening: pl.opening, items: pl.items.filter((i) => !moved.includes(i)) };
+        const dl = partnerLedger(dst, pid);
+        dstL[pid] = { opening: dl.opening, items: [...dl.items, ...moved].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)) };
+      });
+      const next = { ...prev, [fromMk]: { ...src, ledgers: srcL }, [toMk]: { ...dst, ledgers: dstL } };
+      if (toMk < firstMk) {
+        // El antiguo primer mes ya no es ancla: su saldo inicial vendrá del nuevo mes.
+        partners.forEach((p) => { const pl = partnerLedger(next[firstMk], p.id); next[firstMk] = { ...next[firstMk], ledgers: { ...next[firstMk].ledgers, [p.id]: { opening: 0, items: pl.items } } }; });
+      }
+      return recomputeOpenings(next, partners);
+    });
+    setView({ screen: "overview", partnerId: null });
+    logEvent("edit", `Movió ${count} ${count === 1 ? "movimiento" : "movimientos"} (${dayKeys.map(dayLabel).join(", ")}) de ${monthLabel(fromMk)} a ${monthLabel(toMk)}`);
+    return count;
+  }
+
   /* ---- Navegación ---- */
   function openDetail(id) { setEditId(null); setDesc(""); setAmount(""); setSide("empresa"); setView({ screen: "detail", partnerId: id }); }
   function backToOverview() { setEditId(null); setView({ screen: "overview", partnerId: null }); }
@@ -473,7 +520,8 @@ function App() {
           months={monthsList.map((k) => ({ key: k, closed: !!(periods[k] && periods[k].closed) }))}
           activeMonth={activeMonth} openMonth={openMonth} closed={period.closed}
           onSelect={setSelectedMonth} onClose={closeMonth}
-          onReopen={() => reopenMonth(activeMonth)} onReclose={() => reCloseMonth(activeMonth)} />
+          onReopen={() => reopenMonth(activeMonth)} onReclose={() => reCloseMonth(activeMonth)}
+          onMove={() => setShowMove(true)} />
 
         {view.screen === "overview" ? (
           <Overview company={company} partners={partners} period={period}
@@ -496,6 +544,10 @@ function App() {
         </TweaksPanel>
 
         {showHistory && <HistoryModal history={history} onClose={() => setShowHistory(false)} />}
+        {showMove && editable && (
+          <MoveModal period={period} activeMonth={activeMonth} months={monthsList}
+                     onMove={(to, days) => moveItemsByDay(activeMonth, to, days)} onClose={() => setShowMove(false)} />
+        )}
         {showAccount && fb && user && <AccountModal user={user} onImport={importFromUid} onClose={() => setShowAccount(false)} />}
       </div>
     </div>
@@ -520,7 +572,7 @@ function CompanyHeader({ company, showDiamond, onRename }) {
 }
 
 /* --------------------------- Period bar --------------------------- */
-function PeriodBar({ months, activeMonth, openMonth, closed, onSelect, onClose, onReopen, onReclose }) {
+function PeriodBar({ months, activeMonth, openMonth, closed, onSelect, onClose, onReopen, onReclose, onMove }) {
   const sorted = months.slice().sort((a, b) => (a.key < b.key ? 1 : -1));
   return (
     <div className="period-bar">
@@ -535,6 +587,12 @@ function PeriodBar({ months, activeMonth, openMonth, closed, onSelect, onClose, 
         </div>
         {closed && <span className="period-badge">Cerrado</span>}
       </div>
+      <div className="period-right">
+      {!closed && (
+        <button className="btn-close-month" onClick={onMove} title="Mover movimientos de este mes a otro mes">
+          <IconArrow /> Mover a otro mes
+        </button>
+      )}
       {closed ? (
         <button className="btn-close-month" onClick={onReopen} title="Reabrir este mes para editar sus datos">
           <IconUnlock /> Reabrir mes
@@ -548,6 +606,7 @@ function PeriodBar({ months, activeMonth, openMonth, closed, onSelect, onClose, 
           <IconLock /> Volver a cerrar
         </button>
       )}
+      </div>
     </div>
   );
 }
@@ -1095,6 +1154,81 @@ function AccountModal({ user, onImport, onClose }) {
               <div className="gate-err">{impErr}</div>
             </React.Fragment>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------- Move modal --------------------------- */
+function MoveModal({ period, activeMonth, months, onMove, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  // Días con movimientos en este mes (según la fecha de registro).
+  const days = useMemo(() => {
+    const m = {};
+    Object.values((period && period.ledgers) || {}).forEach((pl) => {
+      (pl && Array.isArray(pl.items) ? pl.items : []).forEach((i) => { if (i.createdAt) { const k = dayKey(i.createdAt); m[k] = (m[k] || 0) + 1; } });
+    });
+    return Object.keys(m).sort().map((k) => ({ key: k, count: m[k] }));
+  }, [period]);
+  const prev = prevMonth(activeMonth);
+  const targets = Array.from(new Set([prev, ...months])).filter((k) => k !== activeMonth).sort().reverse();
+  const [to, setTo] = useState(prev);
+  const [sel, setSel] = useState([]);
+  const [done, setDone] = useState("");
+  const total = days.filter((d) => sel.includes(d.key)).reduce((s, d) => s + d.count, 0);
+
+  function toggle(k) { setSel((s) => s.includes(k) ? s.filter((x) => x !== k) : [...s, k]); }
+  function submit() {
+    if (!sel.length) return;
+    if (!window.confirm(`¿Mover ${total} ${total === 1 ? "movimiento" : "movimientos"} de ${monthLabel(activeMonth)} a ${monthLabel(to)}? Los saldos de los meses se recalcularán automáticamente.`)) return;
+    const n = onMove(to, sel);
+    setDone(`✓ Se movieron ${n} ${n === 1 ? "movimiento" : "movimientos"} a ${monthLabel(to)}.`);
+    setSel([]);
+  }
+
+  return (
+    <div className="hist-overlay" onClick={onClose}>
+      <div className="hist-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Mover movimientos">
+        <div className="hist-head">
+          <div>
+            <div className="hist-title">Mover a otro mes</div>
+            <div className="hist-sub">Desde {monthLabel(activeMonth)}</div>
+          </div>
+          <button className="icon-btn" title="Cerrar" onClick={onClose}><IconX /></button>
+        </div>
+        <div className="hist-body acc-body">
+          {done && <div className="acc-note ok">{done}</div>}
+          <div className="acc-note">Elige los <strong>días de registro</strong> cuyos movimientos quieres mover (de todos los socios) y el mes al que pertenecen.</div>
+          <div className="acc-h">Días con movimientos</div>
+          {days.length === 0 ? (
+            <div className="hist-empty">Este mes no tiene movimientos.</div>
+          ) : (
+            <div className="move-days">
+              {days.map((d) => (
+                <label key={d.key} className={"move-day" + (sel.includes(d.key) ? " on" : "")}>
+                  <input type="checkbox" checked={sel.includes(d.key)} onChange={() => toggle(d.key)} />
+                  <span className="move-day-label">{dayLabel(d.key)}</span>
+                  <span className="move-day-count num">{d.count} {d.count === 1 ? "mov." : "movs."}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="acc-h">Mover a</div>
+          <div className="period-select-wrap">
+            <select className="period-select move-select" value={to} onChange={(e) => setTo(e.target.value)}>
+              {targets.map((k) => (
+                <option key={k} value={k}>{monthLabel(k)}{months.includes(k) ? "" : " · (nuevo)"}</option>
+              ))}
+            </select>
+          </div>
+          <button className="btn-google" type="button" disabled={!sel.length} onClick={submit}>
+            {sel.length ? `Mover ${total} ${total === 1 ? "movimiento" : "movimientos"}` : "Selecciona al menos un día"}
+          </button>
         </div>
       </div>
     </div>

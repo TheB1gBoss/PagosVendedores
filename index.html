@@ -343,6 +343,14 @@
   .period-badge { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; color: var(--muted); border: 1px solid var(--hairline-strong); border-radius: 5px; padding: 3px 7px; }
   .btn-close-month { appearance: none; cursor: pointer; font-family: inherit; height: 38px; padding: 0 16px; border-radius: 9px; background: var(--surface-1); color: var(--text-2); border: 1px solid var(--hairline-strong); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; transition: border-color .16s, color .16s; }
   .btn-close-month:hover { border-color: var(--ink); color: var(--text); }
+  .period-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .move-days { display: flex; flex-direction: column; gap: 6px; }
+  .move-day { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 9px; cursor: pointer; font-size: 13.5px; color: var(--text); transition: border-color .14s, background .14s; }
+  .move-day.on { border-color: var(--ink); background: var(--tint); }
+  .move-day input { accent-color: var(--ink); width: 16px; height: 16px; margin: 0; }
+  .move-day-label { flex: 1; }
+  .move-day-count { font-size: 12px; color: var(--muted); }
+  .move-select { width: 100%; }
 
   /* ===================== OVERVIEW ===================== */
   .totals { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 28px; }
