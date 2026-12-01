@@ -866,9 +866,11 @@ function Row(props) {
       <span className={"row-amount num " + side}>{fmt(it.amount)}</span>
       {editable && (
         <div className="row-actions">
-          <button className={"icon-btn" + (it.settled ? " is-on" : "")} title={it.settled ? "Reabrir" : "Marcar como saldado"} onClick={() => toggleSettled(it.id)}>
-            {it.settled ? <IconUndo /> : <IconCheck />}
-          </button>
+          {it.settled && (
+            <button className="icon-btn is-on" title="Quitar saldado (vuelve a sumar)" onClick={() => toggleSettled(it.id)}>
+              <IconUndo />
+            </button>
+          )}
           <button className="icon-btn" title="Editar" onClick={() => startEdit(it)}><IconPencil /></button>
           <button className="icon-btn" title="Eliminar" onClick={() => removeItem(it.id)}><IconTrash /></button>
         </div>
